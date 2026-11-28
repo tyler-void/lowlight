@@ -1,18 +1,12 @@
 # lowlight
 
-A pet that keeps watch above the Claude Code prompt. It breathes while you read, sits up
-when Claude starts a turn, follows each tool call, flinches when one fails, and falls asleep
-when nothing happens. You draw the pet; lowlight runs it.
+A pet that lives above the Claude Code prompt and acts out what Claude is doing. Send a
+prompt and it perks up. While Claude thinks it sips its tea, and it reads along with Read,
+types along with Edit, and runs up and down the bar while a command runs. A failed tool
+makes it flinch, a finished turn makes it hop, and when things go quiet it falls asleep.
+It is drawn in Catppuccin and follows your theme: Mocha on dark, Latte on light.
 
-```
- ▗▄▄▄▄▖     PANDA · my-project
- ▐ ●●  ▌    (chewing through Bash)
- ▐  ▄  ▌    ■ Bash
- ▝▀▀▀▀▘
-```
-
-*(A picture in a real terminal, drawn through the kitty graphics protocol. The art above is a
-stand-in.)*
+You draw the pet; lowlight runs it.
 
 ## Install
 
@@ -32,23 +26,24 @@ there to be replaced.
 ## Make your own
 
 Ask Claude: *"make me a lowlight mascot"*. The plugin's `mascot` skill asks what the
-creature is, how it behaves and what it should look like, then draws it, builds the
-frames, checks them and installs the pack.
+creature is, how it behaves and what it looks like, then draws it as a small rig (one
+drawing, posed by numbers), animates every clip, renders both Catppuccin flavours, checks
+the pack and installs it.
 
 By hand:
 
 ```sh
-python3 tools/lowlight.py new night-owl --dir ~/my-pets    # starter pack, frames built
-$EDITOR ~/my-pets/night-owl/draw.py ~/my-pets/night-owl/pack.json
+python3 tools/lowlight.py new night-owl --dir ~/my-pets    # a starter rig, built
+$EDITOR ~/my-pets/night-owl/draw.py                         # the drawing, the clips, the voice
 python3 tools/lowlight.py build ~/my-pets/night-owl
 python3 tools/lowlight.py check ~/my-pets/night-owl
-python3 tools/lowlight.py install ~/my-pets/night-owl      # links into ~/.config/lowlight/packs
+python3 tools/lowlight.py sheet ~/my-pets/night-owl         # a frame of every clip, both flavours
+python3 tools/lowlight.py install ~/my-pets/night-owl       # links into ~/.config/lowlight/packs
 ```
 
-The format, frame by frame and field by field: [docs/PACK.md](docs/PACK.md). A pack is
-15 PNG frames (only `idle-0` is required; the rest borrow a neighbour) and a `pack.json`
-that sets its title, its lines for each mood, and when it sleeps. `"doze": [{ "hours": [20, 6], "after": null }]`
-is a pet that never sleeps after dark.
+The format, clip by clip and field by field, with the animation rules that make a pet feel
+alive (timing on ones and twos, anticipation, squash and stretch, follow-through):
+[docs/PACK.md](docs/PACK.md).
 
 ## In Claude Code
 
@@ -62,9 +57,10 @@ is a pet that never sleeps after dark.
 ## Cost
 
 Frames are files the terminal reads itself, swapped in place (`$.ui.blit`): no process
-starts per frame and no pixels pass through Claude Code. 4 frames a second while a turn
-runs, one every 1–1.5 s idle, one every 2 s asleep. If a lowlight hook ever fails, the
-prompt and the tool call go on without it.
+starts per frame and no pixels pass through Claude Code. A clip plays at its own rate, at
+most 24 frames a second (fast moves), usually 12 (acting) or 8 (sleep). Moving along the
+bar redraws the band only when the pet crosses into a new cell. If a lowlight hook ever
+fails, the prompt and the tool call go on without it.
 
 ## Develop
 

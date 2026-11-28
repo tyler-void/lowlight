@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""lowlight pack tool: scaffold, build, check and install a mascot pack.
+"""lowlight pack tool: scaffold, build, check, preview and install a mascot pack.
 
-    python3 tools/lowlight.py new <name> [--dir DIR]   # a starter pack: pack.json, draw.py, art/
-    python3 tools/lowlight.py build <pack>             # art/*.svg -> frames/*.png (resvg)
-    python3 tools/lowlight.py check <pack>             # the format rules the plugin applies, plus size and contrast hints
-    python3 tools/lowlight.py sheet <pack>             # sheet.png: every frame on a terminal-dark ground
+    python3 tools/lowlight.py new <name> [--dir DIR]   # a starter pack (draw.py), built
+    python3 tools/lowlight.py build <pack>             # runs the pack's draw.py: frames + pack.json
+    python3 tools/lowlight.py check <pack>             # the plugin's rules, plus size and contrast hints
+    python3 tools/lowlight.py sheet <pack>             # sheet.png: a frame of every clip, Mocha and Latte
     python3 tools/lowlight.py install <pack>           # symlink into ~/.config/lowlight/packs/
 
-A pack is a folder (docs/PACK.md): pack.json, frames/<frame>.png, and whatever draws the
-frames (the starter uses draw.py -> art/<frame>.svg). Stdlib only, plus `resvg` for build
-and ImageMagick's `magick` for sheet.
+A pack is a folder (docs/PACK.md, format 2): pack.json, frames/<flavor>/<clip>-<i>.png, and
+whatever draws them (the starter's draw.py). Python 3.10+, stdlib; `resvg` to draw,
+ImageMagick's `magick` for sheets.
 """
 
 from __future__ import annotations
@@ -22,20 +22,13 @@ import shutil
 import struct
 import subprocess
 import sys
-import zlib
 from pathlib import Path
 
-FRAMES = [
-    "idle-0", "idle-1", "idle-2", "idle-3",
-    "blink", "glance-l", "glance-r",
-    "work-0", "work-1", "work-2", "work-3",
-    "flinch-0", "flinch-1",
-    "sleep-0", "sleep-1",
-]
-MOODS = ["idle", "work", "flinch", "sleep"]
-CELL_W, CELL_H = 0.6, 1.32      # a typical monospace cell in em (JetBrains Mono, Fira Code, ...)
+MOMENTS = ["idle", "prompt", "thinking", "error", "done", "sleep", "wake"]
+CELL_W, CELL_H = 0.6, 1.32
 PACKS_HOME = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "lowlight" / "packs"
 STARTER = Path(__file__).resolve().parent / "starter"
+GROUNDS = {"mocha": "#1e1e2e", "latte": "#eff1f5"}
 
 
 def fail(msg: str) -> int:
@@ -43,7 +36,6 @@ def fail(msg: str) -> int:
     return 1
 
 
-# ------------------------------------------------------------------ new
 def cmd_new(args) -> int:
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.name):
         return fail("a pack name is lower-case letters, digits and dashes")
@@ -51,78 +43,28 @@ def cmd_new(args) -> int:
     if dest.exists():
         return fail(f"{dest} already exists")
     shutil.copytree(STARTER, dest)
-    pj = dest / "pack.json"
-    pj.write_text(pj.read_text().replace("__NAME__", args.name).replace("__TITLE__", args.name.upper()[:24]))
-    subprocess.run([sys.executable, str(dest / "draw.py")], check=True)
-    print(f"made {dest}: edit draw.py and pack.json, then\n"
-          f"  python3 {Path(__file__).name} build {dest} && python3 {Path(__file__).name} check {dest}")
-    return cmd_build(argparse.Namespace(pack=str(dest)))
+    d = dest / "draw.py"
+    d.write_text(d.read_text().replace("__TITLE__", args.name.upper()[:24]))
+    rc = cmd_build(argparse.Namespace(pack=str(dest)))
+    if rc == 0:
+        print(f"made {dest}: edit creature() and PERSONA in draw.py, then build, check and sheet it")
+    return rc
 
 
-# ------------------------------------------------------------------ build
 def cmd_build(args) -> int:
-    pack = Path(args.pack)
-    art = pack / "art"
-    if not art.is_dir():
-        return fail(f"{art} not found: build renders art/<frame>.svg (draw.py writes them)")
-    if not shutil.which("resvg"):
-        return fail("resvg not found (Arch: pacman -S resvg; macOS: brew install resvg; or cargo install resvg)")
-    cols, rows = size_of(pack)
-    width = round(cols * CELL_W * 2 * 16)      # 2x a 16 px font: sharp on HiDPI, small on disk
-    (pack / "frames").mkdir(exist_ok=True)
-    built = 0
-    for svg in sorted(art.glob("*.svg")):
-        if svg.stem not in FRAMES:
-            print(f"  skip {svg.name}: not a frame name")
-            continue
-        subprocess.run(["resvg", "--width", str(width), str(svg), str(pack / "frames" / f"{svg.stem}.png")], check=True)
-        built += 1
-    print(f"built {built} frame(s) into {pack / 'frames'} at {width} px wide")
-    return 0
-
-
-# ------------------------------------------------------------------ check
-def size_of(pack: Path) -> tuple[int, int]:
-    try:
-        size = json.loads((pack / "pack.json").read_text()).get("size", {})
-    except (OSError, json.JSONDecodeError):
-        size = {}
-    return size.get("columns", 16), size.get("rows", 6)
+    draw = Path(args.pack) / "draw.py"
+    if not draw.exists():
+        return fail(f"{draw} not found: a pack draws itself (copy tools/starter/draw.py to begin)")
+    return subprocess.run([sys.executable, str(draw)]).returncode
 
 
 def png_info(path: Path) -> tuple[int, int, bool]:
-    """Width, height, and whether the corners are transparent (decodes 8-bit RGBA only)."""
-    data = path.read_bytes()
+    """Width, height, and whether the PNG carries an alpha channel."""
+    data = path.read_bytes()[:32]
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("not a PNG")
-    w, h, depth, ctype = struct.unpack(">IIBB", data[16:26])
-    if depth != 8 or ctype != 6:
-        return w, h, False
-    idat, i = b"", 8
-    while i < len(data):
-        (n,) = struct.unpack(">I", data[i:i + 4])
-        kind = data[i + 4:i + 8]
-        if kind == b"IDAT":
-            idat += data[i + 8:i + 8 + n]
-        i += 12 + n
-    raw = zlib.decompress(idat)
-    stride = w * 4
-    rows, prev, pos = [], bytearray(stride), 0
-    for _ in range(h):
-        f = raw[pos]; line = bytearray(raw[pos + 1:pos + 1 + stride]); pos += 1 + stride
-        for x in range(stride):
-            a = line[x - 4] if x >= 4 else 0
-            b = prev[x]
-            c = prev[x - 4] if x >= 4 else 0
-            if f == 1: line[x] = (line[x] + a) & 255
-            elif f == 2: line[x] = (line[x] + b) & 255
-            elif f == 3: line[x] = (line[x] + (a + b) // 2) & 255
-            elif f == 4:
-                p = a + b - c; pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
-        rows.append(line); prev = line
-    corners = [rows[0][3], rows[0][stride - 1], rows[-1][3], rows[-1][stride - 1]]
-    return w, h, all(a == 0 for a in corners)
+    w, h, _, ctype = struct.unpack(">IIBB", data[16:26])
+    return w, h, ctype in (4, 6)
 
 
 def check_pack(pack: Path) -> tuple[list[str], list[str]]:
@@ -130,43 +72,50 @@ def check_pack(pack: Path) -> tuple[list[str], list[str]]:
     try:
         p = json.loads((pack / "pack.json").read_text())
     except FileNotFoundError:
-        return ["pack.json not found"], hints
+        return ["pack.json not found (build writes it)"], hints
     except json.JSONDecodeError as e:
         return [f"pack.json: {e}"], hints
-    if p.get("format") != 1: errors.append("format must be 1")
+    if p.get("format") != 2:
+        return ["format must be 2 (see docs/PACK.md)"], hints
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(p.get("name", ""))): errors.append("name must be lower-case letters, digits and dashes")
     if not (isinstance(p.get("title"), str) and 0 < len(p["title"]) <= 24): errors.append("title must be 1 to 24 characters")
-    cols, rows = size_of(pack)
-    if not (4 <= cols <= 40): errors.append("size.columns must be 4 to 40")
-    if not (2 <= rows <= 12): errors.append("size.rows must be 2 to 12")
-    if p.get("idleStep", 1000) < 250: errors.append("idleStep must be at least 250 (ms)")
-    for d in p.get("doze", []):
-        if d.get("after") is not None and d["after"] < 10: errors.append("doze after must be null or at least 10 (s)")
-    lines = p.get("lines", {})
-    for mood in MOODS:
-        if not lines.get(mood): errors.append(f"lines.{mood} needs at least one line"); continue
-        for v in lines[mood]:
-            if not isinstance(v.get("text"), str): errors.append(f"every line in lines.{mood} needs text")
-            elif len(v["text"]) > 80: errors.append(f"a line in lines.{mood} is over 80 characters")
-        if not any("hours" not in v and "tool" not in v for v in lines[mood]):
-            hints.append(f"lines.{mood} has no catch-all line (one with no hours or tool): some moments will show nothing")
-    frames = pack / "frames"
-    present = {f.stem for f in frames.glob("*.png")} if frames.is_dir() else set()
-    if "idle-0" not in present: errors.append("frames/idle-0.png is missing (the one frame every pack needs)")
-    missing = [f for f in FRAMES if f not in present]
-    if missing: hints.append(f"{len(missing)} frame(s) will borrow a neighbour: {', '.join(missing)}")
+    cols, rows = p.get("size", {}).get("columns", 16), p.get("size", {}).get("rows", 5)
+    if not 4 <= cols <= 40: errors.append("size.columns must be 4 to 40")
+    if not 2 <= rows <= 12: errors.append("size.rows must be 2 to 12")
+    flavors = p.get("flavors", ["mocha"])
+    clips = p.get("clips", {})
+    if "idle" not in clips: errors.append('a clip named "idle" is required')
     want = cols * CELL_W / (rows * CELL_H)
-    for name in sorted(present & set(FRAMES)):
-        try:
-            w, h, clear = png_info(frames / f"{name}.png")
-        except ValueError as e:
-            errors.append(f"frames/{name}.png: {e}"); continue
-        if abs(w / h - want) / want > 0.06:
-            hints.append(f"frames/{name}.png is {w}x{h} (ratio {w / h:.2f}); {cols}x{rows} cells want about {want:.2f}, or it will stretch")
-        if not clear:
-            hints.append(f"frames/{name}.png has opaque corners: a transparent ground blends with any terminal theme")
-        if (frames / f"{name}.png").stat().st_size > 200_000:
-            hints.append(f"frames/{name}.png is over 200 KB")
+    for name, c in clips.items():
+        n, fps, move = c.get("frames", 1), c.get("fps", 4), c.get("move", 0)
+        if not 0 < fps <= 24: errors.append(f"clip {name}: fps must be above 0 and at most 24")
+        if not 0 <= move <= 4: errors.append(f"clip {name}: move must be 0 to 4")
+        for f in flavors:
+            for i in range(n):
+                png = pack / "frames" / f / f"{name}-{i}.png"
+                if not png.exists():
+                    errors.append(f"frames/{f}/{name}-{i}.png is missing"); break
+                if move and not (pack / "frames" / f / f"{name}-{i}-l.png").exists():
+                    hints.append(f"frames/{f}/{name}-{i}-l.png is missing: the pet will walk back facing right"); break
+            first = pack / "frames" / f / f"{name}-0.png"
+            if first.exists():
+                w, h, alpha = png_info(first)
+                if abs(w / h - want) / want > .06:
+                    hints.append(f"{name} in {f} is {w}x{h} (ratio {w / h:.2f}); {cols}x{rows} cells want about {want:.2f}, or it stretches")
+                if not alpha:
+                    hints.append(f"{name} in {f} has no transparency: the ground should be the terminal's own")
+    on = {**{m: "idle" for m in MOMENTS}, **p.get("on", {})}
+    for m, clip in on.items():
+        if clip not in clips: errors.append(f'on.{m} names "{clip}", which is not a clip')
+    for tool, clip in p.get("tools", {}).items():
+        if clip not in clips: errors.append(f'tools.{tool} names "{clip}", which is not a clip')
+    for f in p.get("fidgets", []):
+        if f not in clips: errors.append(f'fidgets names "{f}", which is not a clip')
+    if not p.get("lines", {}).get("idle"): errors.append("lines.idle needs at least one line")
+    if len(flavors) == 1:
+        hints.append(f"only {flavors[0]}: add {'latte' if flavors[0] == 'mocha' else 'mocha'} so the pet suits both dark and light themes")
+    if p.get("runway", 0) == 0 and any(c.get("move") for c in clips.values()):
+        hints.append("a clip moves but runway is 0: the pet will run on the spot")
     return errors, hints
 
 
@@ -178,16 +127,23 @@ def cmd_check(args) -> int:
     return 1 if errors else 0
 
 
-# ------------------------------------------------------------------ sheet / install
 def cmd_sheet(args) -> int:
     pack = Path(args.pack)
-    pngs = [str(pack / "frames" / f"{f}.png") for f in FRAMES if (pack / "frames" / f"{f}.png").exists()]
-    if not pngs: return fail("no frames to show; run build first")
     if not shutil.which("magick"): return fail("ImageMagick's magick not found")
-    out = pack / "sheet.png"
-    subprocess.run(["magick", "montage", "-label", "%t", *pngs, "-tile", "8x", "-geometry", "+6+6",
-                    "-background", "#1e1e2e", "-fill", "#a6adc8", str(out)], check=True)
-    print(f"wrote {out}")
+    p = json.loads((pack / "pack.json").read_text())
+    rows = []
+    for f in p.get("flavors", ["mocha"]):
+        pngs = []
+        for name, c in p["clips"].items():
+            png = pack / "frames" / f / f"{name}-{c['frames'] // 2}.png"
+            if png.exists(): pngs.append(str(png))
+        out = pack / f"sheet-{f}.png"
+        subprocess.run(["magick", "montage", "-label", "%t", *pngs, "-tile", "x1", "-geometry", "+6+6",
+                        "-background", GROUNDS[f], "-fill", "#7f849c", str(out)], check=True)
+        rows.append(str(out))
+    subprocess.run(["magick", *rows, "-append", str(pack / "sheet.png")], check=True)
+    for r in rows: Path(r).unlink()
+    print(f"wrote {pack / 'sheet.png'}: the middle frame of every clip, one row per flavour")
     return 0
 
 
@@ -203,7 +159,7 @@ def cmd_install(args) -> int:
             print(f"{link} already points here"); return 0
         return fail(f"{link} exists and points elsewhere; remove it first")
     link.symlink_to(pack, target_is_directory=True)
-    print(f"linked {link} -> {pack}\nRestart Claude Code (or run /lowlight list) to meet it.")
+    print(f"linked {link} -> {pack}\nStart a new Claude Code session (or /lowlight list) to meet it.")
     return 0
 
 

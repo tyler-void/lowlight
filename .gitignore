@@ -1,5 +1,4 @@
 .claude-plugin/types/
 node_modules/
 __pycache__/
-*/sheet.png
-packs/*/sheet.png
+packs/*/sheet*.png
