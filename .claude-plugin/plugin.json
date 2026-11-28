@@ -1,0 +1,12 @@
+{
+  "name": "lowlight",
+  "version": "0.1.0",
+  "description": "A pet that keeps watch above the Claude Code prompt: it follows each tool call, flinches at failures and sleeps when idle. Bring your own mascot; a skill and a pack tool help you draw one.",
+  "author": {
+    "name": "Tyler",
+    "email": "code@tyler-void.dev"
+  },
+  "repository": "https://github.com/tyler-void/lowlight",
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

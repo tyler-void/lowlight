@@ -1,0 +1,15 @@
+{
+  "name": "lowlight",
+  "description": "lowlight: a pet above the Claude Code prompt, and the tools to draw your own.",
+  "owner": {
+    "name": "Tyler",
+    "email": "code@tyler-void.dev"
+  },
+  "plugins": [
+    {
+      "name": "lowlight",
+      "source": "./",
+      "description": "A pet that keeps watch above the Claude Code prompt. Bring your own: a skill and a pack tool help you draw one."
+    }
+  ]
+}
